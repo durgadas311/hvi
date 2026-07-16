@@ -1,0 +1,106 @@
+# Makefile for HVI - VI clone for CP/M
+# Author: Juan Orlandini
+# License: MIT
+#
+# COMPILE each source file individually (HI-TECH C V3.09 separate compile):
+#
+#   C -CPM -O -C cstart.as
+#   C -CPM -O -C hvi.c gap.c term.c screen.c emove.c edit.c erepeat.c ex.c util.c cpmio.c
+#
+# LINK using the linker directly (l is the HI-TECH linker, renamed from LINQ):
+#   - cstart.as replaces CRTCPM.OBJ; it must be FIRST so it lands at 0x0100.
+#   - The HI-TECH linker is SINGLE-PASS for object files: a CALL to a symbol
+#     not yet defined resolves to 0, which is below the -C file base (0x0100)
+#     and triggers "code below file base of 0100h".  Every module must therefore
+#     appear AFTER all modules it calls (dependency order).
+#   - LX.LIB is a copy of LIBC.LIB with csv.obj removed (LIBR d LX.LIB csv.obj)
+#     to avoid "multiply defined symbol" for csv/cret (which cstart.as provides).
+#
+# PREPARE LX.LIB (one-time setup -- only needed once):
+#   PIP LX.LIB=LIBC.LIB
+#   LIBR d LX.LIB csv.obj
+#
+# LINK (split across two lines using backslash continuation):
+#   l
+#   -Ptext=100H,data,bss -C100H -oh.com CSTART.OBJ CPMIO.OBJ UTIL.OBJ \
+#   GAP.OBJ TERM.OBJ SCREEN.OBJ EMOVE.OBJ EREPEAT.OBJ EX.OBJ EDIT.OBJ HVI.OBJ LX.LIB
+#
+# RENAME:
+#   REN HVI.COM=H.COM
+#
+# NOTE: -Ptext=100H,data,bss is required.  Without it the linker places
+# the data and bss psects at address 0, causing "code below file base"
+# for every static variable reference.  The backslash \ continues the
+# command to a second line, bypassing the 128-char CP/M line limit.
+#
+# NOTE: the -CPM flag produces a CP/M .COM file.
+#       the -O  flag enables the code optimizer.
+#
+# For debugging symbols add -H:
+#   C -CPM -H -C cstart.as hvi.c gap.c ...
+#
+# TERMINAL FAMILY (compile-time, see termcfg.h): no flag builds the ANSI
+# HVI.COM (dynamic size query, full features).  Pass TERMDEF to select
+# another family and rename the linked H.COM to the family binary:
+#
+#   make clean                        (hvi.h pulls termcfg.h into every
+#   make TERMDEF=-DTERM_VT52           module, so switching family needs a
+#   ... link as below ...             full rebuild)
+#   REN HVIVT52.COM=H.COM
+#
+#   TERM_VT52  HVIVT52   TERM_ADM3A HVIADM3   TERM_TVI    HVITVI
+#   TERM_H19   HVIH19    TERM_WYSE50 HVIWY50  TERM_HAZ1500 HVIHZ15
+#                                             TERM_OSB1   HVIOSB1
+#
+# Override the fixed geometry of a non-ANSI build (defaults 25x80, Osborne
+# 52 cols) with extra defines, e.g. TERMDEF="-DTERM_TVI -DTERM_ROWS=24".
+.PRECIOUS: %.obj linq.sub
+SUB = ldhvi.sub
+
+export CPMDrive_D=$(PWD)
+export CPMDefault=d:
+
+CC = htc
+LD = linq
+LDFLAGS = -Ptext=100H,data,bss -C100H
+TERMDEF = -DTERM_KPRO
+CFLAGS  = -CPM -O $(TERMDEF) -Id:
+
+# Link order is critical, so must maintain OBJ list manually
+OBJS =	cstart.obj \
+	cpmio.obj \
+	util.obj \
+	gap.obj \
+	term.obj \
+	screen.obj \
+	emove.obj \
+	erepeat.obj \
+	ex.obj \
+	edit.obj \
+	hvi.obj
+
+CHDR = $(wildcard *.h)
+
+all:
+
+# Individual compile steps
+%.obj: %.as
+	vcpm $(CC) $(CFLAGS) -C -Od:$* d:$*.as
+
+%.obj: %.c $(CHDR)
+	vcpm $(CC) $(CFLAGS) -C -Od:$* d:$*.c
+
+# split up OBJS into lines < 128 characters
+OBJ1 = $(wordlist 1,3,$(OBJS))
+OBJ2 = $(wordlist 4,10,$(OBJS))
+OBJ3 = $(wordlist 11,32,$(OBJS))
+
+hvi.com: $(OBJS)
+	echo "$(LD)" >$(SUB)
+	echo "<$(LDFLAGS) -od:$@ $(addprefix d:,$(OBJ1)) \\" >>$(SUB)
+	echo "<$(addprefix d:,$(OBJ2)) \\" >>$(SUB)
+	echo "<$(addprefix d:,$(OBJ3)) d:lx.lib" >>$(SUB)
+	vcpm d:$(SUB)
+
+clean:
+	rm -f *.obj *.com
